@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Argentina 3D - Temperaturas 2025</title>
+    <meta name="description" content="Mapa 3D interactivo de Argentina mostrando temperaturas máximas y mínimas registradas en 2025">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="container">
+        <canvas id="canvas"></canvas>
+        <div id="ui">
+            <h1>🇦🇷 Argentina</h1>
+            <h2>Temperaturas Extremas 2025</h2>
+            <div id="legend">
+                <div class="legend-item">
+                    <span class="bar hot"></span>
+                    <span>Máxima registrada</span>
+                </div>
+                <div class="legend-item">
+                    <span class="bar cold"></span>
+                    <span>Mínima registrada</span>
+                </div>
+            </div>
+            <div id="info-panel">
+                <p>Hover sobre una ciudad para ver detalles</p>
+            </div>
+        </div>
+        <div id="tooltip"></div>
+    </div>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script type="module" src="main.js"></script>
+</body>
+</html>
