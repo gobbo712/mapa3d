@@ -32,7 +32,8 @@ const citiesData = [
     { name: "Catamarca", lat: -28.4696, lon: -65.7795, maxTemp: 43.0, minTemp: 1.0, province: "Catamarca" },
     { name: "Santa Rosa", lat: -36.6167, lon: -64.2833, maxTemp: 41.0, minTemp: -5.0, province: "La Pampa" },
     { name: "Río Cuarto", lat: -33.1232, lon: -64.3493, maxTemp: 40.5, minTemp: -3.0, province: "Córdoba" },
-    { name: "San Rafael", lat: -34.6177, lon: -68.3301, maxTemp: 40.0, minTemp: -5.8, province: "Mendoza" }
+    { name: "San Rafael", lat: -34.6177, lon: -68.3301, maxTemp: 40.0, minTemp: -5.8, province: "Mendoza" },
+    { name: "Puerto Argentino", lat: -51.6920, lon: -57.8570, maxTemp: 18.5, minTemp: -5.0, province: "Islas Malvinas" }
 ];
 
 // Argentina bounds for coordinate conversion
@@ -122,6 +123,9 @@ async function init() {
 
     // Load GeoJSON and create Argentina
     await loadArgentinaGeoJSON();
+    
+    // Load Malvinas
+    await loadMalvinasGeoJSON();
 
     // Create city bars
     createCityBars();
@@ -210,6 +214,70 @@ async function loadArgentinaGeoJSON() {
         console.error('Error loading GeoJSON:', error);
         // Fallback to simple shape if GeoJSON fails
         createSimpleArgentina();
+    }
+}
+
+async function loadMalvinasGeoJSON() {
+    try {
+        const response = await fetch('malvinas.geo.json');
+        const data = await response.json();
+        
+        const feature = data.features[0];
+        const coordinates = feature.geometry.coordinates;
+
+        // Material for Malvinas (same as Argentina)
+        const material = new THREE.MeshStandardMaterial({
+            color: 0x1e3a5f,
+            metalness: 0.3,
+            roughness: 0.7,
+            side: THREE.DoubleSide
+        });
+
+        const edgeMaterial = new THREE.LineBasicMaterial({ 
+            color: 0x74b9ff, 
+            transparent: true, 
+            opacity: 0.8 
+        });
+
+        // Process the polygon
+        const ring = coordinates[0];
+        if (ring.length >= 4) {
+            const shape = new THREE.Shape();
+            
+            const firstPoint = latLonTo3D(ring[0][1], ring[0][0]);
+            shape.moveTo(firstPoint.x, -firstPoint.z);
+
+            for (let i = 1; i < ring.length; i++) {
+                const point = latLonTo3D(ring[i][1], ring[i][0]);
+                shape.lineTo(point.x, -point.z);
+            }
+
+            const extrudeSettings = {
+                depth: 0.12,
+                bevelEnabled: true,
+                bevelThickness: 0.03,
+                bevelSize: 0.03,
+                bevelSegments: 2
+            };
+
+            const geometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+            geometry.rotateX(-Math.PI / 2);
+
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.receiveShadow = true;
+            mesh.castShadow = true;
+            mesh.position.y = -0.12;
+            scene.add(mesh);
+
+            // Add glowing edge
+            const edgeGeometry = new THREE.EdgesGeometry(geometry);
+            const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+            edges.position.copy(mesh.position);
+            scene.add(edges);
+        }
+
+    } catch (error) {
+        console.error('Error loading Malvinas GeoJSON:', error);
     }
 }
 
