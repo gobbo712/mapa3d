@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // Temperature data for major Argentine cities (2025)
-// Format: { name, lat, lon, maxTemp, minTemp, province }
 const citiesData = [
     { name: "Buenos Aires", lat: -34.6037, lon: -58.3816, maxTemp: 38.5, minTemp: 2.1, province: "Buenos Aires" },
     { name: "Córdoba", lat: -31.4201, lon: -64.1888, maxTemp: 40.2, minTemp: -1.5, province: "Córdoba" },
@@ -38,51 +37,40 @@ const citiesData = [
 
 // Argentina bounds for coordinate conversion
 const ARG_BOUNDS = {
-    minLat: -55.0,
+    minLat: -55.5,
     maxLat: -21.5,
     minLon: -73.5,
     maxLon: -53.5
 };
 
+const MAP_SCALE = 0.35;
+const CENTER_LON = (ARG_BOUNDS.minLon + ARG_BOUNDS.maxLon) / 2;
+const CENTER_LAT = (ARG_BOUNDS.minLat + ARG_BOUNDS.maxLat) / 2;
+
 // Scene setup
 let scene, camera, renderer, controls;
 let cityMeshes = [];
-let argentinaMesh;
 let raycaster, mouse;
 let hoveredCity = null;
 let animationTime = 0;
 
 // Convert lat/lon to 3D coordinates
-function latLonTo3D(lat, lon, radius = 1) {
-    const x = ((lon - ARG_BOUNDS.minLon) / (ARG_BOUNDS.maxLon - ARG_BOUNDS.minLon) - 0.5) * 10;
-    const z = ((lat - ARG_BOUNDS.minLat) / (ARG_BOUNDS.maxLat - ARG_BOUNDS.minLat) - 0.5) * -15;
+function latLonTo3D(lat, lon) {
+    const x = (lon - CENTER_LON) * MAP_SCALE;
+    const z = -(lat - CENTER_LAT) * MAP_SCALE;
     return { x, y: 0, z };
 }
 
-// Create gradient texture for bars
-function createGradientTexture(colorStart, colorEnd) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 1;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    const gradient = ctx.createLinearGradient(0, 0, 0, 64);
-    gradient.addColorStop(0, colorEnd);
-    gradient.addColorStop(1, colorStart);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 1, 64);
-    return new THREE.CanvasTexture(canvas);
-}
-
-function init() {
+async function init() {
     // Scene
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a0a1a);
-    scene.fog = new THREE.Fog(0x0a0a1a, 15, 40);
+    scene.fog = new THREE.Fog(0x0a0a1a, 20, 50);
 
     // Camera
     camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.set(0, 12, 12);
-    camera.lookAt(0, 0, 0);
+    camera.position.set(0, 15, 10);
+    camera.lookAt(0, 0, -2);
 
     // Renderer
     renderer = new THREE.WebGLRenderer({ 
@@ -98,35 +86,42 @@ function init() {
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.05;
-    controls.minDistance = 5;
-    controls.maxDistance = 30;
+    controls.minDistance = 8;
+    controls.maxDistance = 35;
     controls.maxPolarAngle = Math.PI / 2.2;
+    controls.target.set(0, 0, -2);
 
     // Raycaster for interaction
     raycaster = new THREE.Raycaster();
     mouse = new THREE.Vector2();
 
     // Lights
-    const ambientLight = new THREE.AmbientLight(0x404060, 0.5);
+    const ambientLight = new THREE.AmbientLight(0x404060, 0.6);
     scene.add(ambientLight);
 
     const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
-    directionalLight.position.set(5, 10, 5);
+    directionalLight.position.set(5, 15, 5);
     directionalLight.castShadow = true;
     directionalLight.shadow.mapSize.width = 2048;
     directionalLight.shadow.mapSize.height = 2048;
+    directionalLight.shadow.camera.near = 0.5;
+    directionalLight.shadow.camera.far = 50;
+    directionalLight.shadow.camera.left = -15;
+    directionalLight.shadow.camera.right = 15;
+    directionalLight.shadow.camera.top = 15;
+    directionalLight.shadow.camera.bottom = -15;
     scene.add(directionalLight);
 
-    const pointLight1 = new THREE.PointLight(0x74b9ff, 0.5, 20);
-    pointLight1.position.set(-5, 5, 5);
+    const pointLight1 = new THREE.PointLight(0x74b9ff, 0.5, 30);
+    pointLight1.position.set(-8, 8, 8);
     scene.add(pointLight1);
 
-    const pointLight2 = new THREE.PointLight(0xa29bfe, 0.5, 20);
-    pointLight2.position.set(5, 5, -5);
+    const pointLight2 = new THREE.PointLight(0xa29bfe, 0.5, 30);
+    pointLight2.position.set(8, 8, -8);
     scene.add(pointLight2);
 
-    // Create Argentina base
-    createArgentinaBase();
+    // Load GeoJSON and create Argentina
+    await loadArgentinaGeoJSON();
 
     // Create city bars
     createCityBars();
@@ -147,117 +142,150 @@ function init() {
     animate();
 }
 
-function createArgentinaBase() {
-    // Create a simplified Argentina shape using an extruded polygon
-    const shape = new THREE.Shape();
-    
-    // Simplified Argentina outline (normalized coordinates)
-    const argentinaPoints = [
-        [-0.2, 0.95], [0.3, 0.95], [0.4, 0.85], [0.5, 0.7],
-        [0.45, 0.5], [0.5, 0.3], [0.4, 0.1], [0.3, -0.1],
-        [0.2, -0.3], [0.1, -0.5], [0.0, -0.7], [-0.1, -0.85],
-        [-0.15, -0.95], [-0.25, -0.9], [-0.3, -0.7], [-0.4, -0.5],
-        [-0.5, -0.3], [-0.45, -0.1], [-0.5, 0.1], [-0.55, 0.3],
-        [-0.5, 0.5], [-0.45, 0.7], [-0.35, 0.85]
-    ];
+async function loadArgentinaGeoJSON() {
+    try {
+        const response = await fetch('argentina.geo.json');
+        const data = await response.json();
+        
+        const feature = data.features[0];
+        const multiPolygon = feature.geometry.coordinates;
 
-    // Scale and position
-    const scaleX = 5;
-    const scaleZ = 7.5;
-    
-    shape.moveTo(argentinaPoints[0][0] * scaleX, argentinaPoints[0][1] * scaleZ);
-    for (let i = 1; i < argentinaPoints.length; i++) {
-        shape.lineTo(argentinaPoints[i][0] * scaleX, argentinaPoints[i][1] * scaleZ);
+        // Material for the country
+        const material = new THREE.MeshStandardMaterial({
+            color: 0x1e3a5f,
+            metalness: 0.3,
+            roughness: 0.7,
+            side: THREE.DoubleSide
+        });
+
+        const edgeMaterial = new THREE.LineBasicMaterial({ 
+            color: 0x74b9ff, 
+            transparent: true, 
+            opacity: 0.8 
+        });
+
+        // Process each polygon in the MultiPolygon
+        multiPolygon.forEach((polygon) => {
+            polygon.forEach((ring) => {
+                if (ring.length < 4) return;
+
+                const shape = new THREE.Shape();
+                
+                // Convert coordinates to 3D space
+                const firstPoint = latLonTo3D(ring[0][1], ring[0][0]);
+                shape.moveTo(firstPoint.x, -firstPoint.z);
+
+                for (let i = 1; i < ring.length; i++) {
+                    const point = latLonTo3D(ring[i][1], ring[i][0]);
+                    shape.lineTo(point.x, -point.z);
+                }
+
+                // Extrude the shape
+                const extrudeSettings = {
+                    depth: 0.12,
+                    bevelEnabled: true,
+                    bevelThickness: 0.03,
+                    bevelSize: 0.03,
+                    bevelSegments: 2
+                };
+
+                const geometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+                geometry.rotateX(-Math.PI / 2);
+
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.receiveShadow = true;
+                mesh.castShadow = true;
+                mesh.position.y = -0.12;
+                scene.add(mesh);
+
+                // Add glowing edge
+                const edgeGeometry = new THREE.EdgesGeometry(geometry);
+                const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+                edges.position.copy(mesh.position);
+                scene.add(edges);
+            });
+        });
+
+    } catch (error) {
+        console.error('Error loading GeoJSON:', error);
+        // Fallback to simple shape if GeoJSON fails
+        createSimpleArgentina();
     }
+}
+
+function createSimpleArgentina() {
+    // Fallback simple shape
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 6);
+    shape.lineTo(2, 5);
+    shape.lineTo(2.5, 3);
+    shape.lineTo(2, 0);
+    shape.lineTo(1, -3);
+    shape.lineTo(0, -6);
+    shape.lineTo(-1, -5);
+    shape.lineTo(-2, -2);
+    shape.lineTo(-2.5, 1);
+    shape.lineTo(-2, 4);
     shape.closePath();
 
-    const extrudeSettings = {
-        depth: 0.15,
-        bevelEnabled: true,
-        bevelThickness: 0.05,
-        bevelSize: 0.05,
-        bevelSegments: 3
-    };
-
+    const extrudeSettings = { depth: 0.15, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05 };
     const geometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
     geometry.rotateX(-Math.PI / 2);
 
-    const material = new THREE.MeshStandardMaterial({
-        color: 0x1a1a3a,
-        metalness: 0.3,
-        roughness: 0.7,
-        transparent: true,
-        opacity: 0.9
-    });
-
-    argentinaMesh = new THREE.Mesh(geometry, material);
-    argentinaMesh.receiveShadow = true;
-    argentinaMesh.position.y = -0.1;
-    scene.add(argentinaMesh);
-
-    // Add glowing edge
-    const edgeGeometry = new THREE.EdgesGeometry(geometry);
-    const edgeMaterial = new THREE.LineBasicMaterial({ 
-        color: 0x74b9ff, 
-        transparent: true, 
-        opacity: 0.5 
-    });
-    const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
-    edges.position.copy(argentinaMesh.position);
-    scene.add(edges);
+    const material = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, metalness: 0.3, roughness: 0.7 });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.y = -0.1;
+    scene.add(mesh);
 }
 
 function createCityBars() {
-    const hotTexture = createGradientTexture('#ff6b6b', '#ff8787');
-    const coldTexture = createGradientTexture('#4dabf7', '#74c0fc');
-
     citiesData.forEach((city, index) => {
         const pos = latLonTo3D(city.lat, city.lon);
         
         // Calculate bar heights based on temperature
-        const maxHeight = (city.maxTemp / 50) * 3;
-        const minHeight = ((city.minTemp + 20) / 40) * 2; // Offset for negative temps
+        const maxHeight = Math.max(0.3, (city.maxTemp / 50) * 2.5);
+        const minHeight = Math.max(0.2, ((city.minTemp + 20) / 40) * 1.8);
         
         const cityGroup = new THREE.Group();
         cityGroup.userData = { city, index };
 
         // Hot bar (max temperature)
-        const hotGeometry = new THREE.BoxGeometry(0.15, maxHeight, 0.15);
+        const hotGeometry = new THREE.BoxGeometry(0.12, maxHeight, 0.12);
         const hotMaterial = new THREE.MeshStandardMaterial({
             color: 0xff6b6b,
             emissive: 0xff3333,
-            emissiveIntensity: 0.2,
-            metalness: 0.5,
+            emissiveIntensity: 0.3,
+            metalness: 0.6,
             roughness: 0.3
         });
         const hotBar = new THREE.Mesh(hotGeometry, hotMaterial);
-        hotBar.position.set(-0.12, maxHeight / 2, 0);
+        hotBar.position.set(-0.1, maxHeight / 2, 0);
         hotBar.castShadow = true;
         cityGroup.add(hotBar);
 
         // Cold bar (min temperature)
-        const coldGeometry = new THREE.BoxGeometry(0.15, minHeight, 0.15);
+        const coldGeometry = new THREE.BoxGeometry(0.12, minHeight, 0.12);
         const coldMaterial = new THREE.MeshStandardMaterial({
             color: 0x4dabf7,
             emissive: 0x3399ff,
-            emissiveIntensity: 0.2,
-            metalness: 0.5,
+            emissiveIntensity: 0.3,
+            metalness: 0.6,
             roughness: 0.3
         });
         const coldBar = new THREE.Mesh(coldGeometry, coldMaterial);
-        coldBar.position.set(0.12, minHeight / 2, 0);
+        coldBar.position.set(0.1, minHeight / 2, 0);
         coldBar.castShadow = true;
         cityGroup.add(coldBar);
 
-        // City marker base
-        const markerGeometry = new THREE.CylinderGeometry(0.25, 0.3, 0.08, 16);
+        // City marker base (glowing dot)
+        const markerGeometry = new THREE.SphereGeometry(0.08, 16, 16);
         const markerMaterial = new THREE.MeshStandardMaterial({
-            color: 0x2a2a4a,
-            metalness: 0.8,
-            roughness: 0.2
+            color: 0xffffff,
+            emissive: 0xffffff,
+            emissiveIntensity: 0.5
         });
         const marker = new THREE.Mesh(markerGeometry, markerMaterial);
-        marker.position.y = 0.04;
+        marker.position.y = 0.08;
         cityGroup.add(marker);
 
         // Position the group
@@ -269,7 +297,7 @@ function createCityBars() {
 }
 
 function createGrid() {
-    const gridHelper = new THREE.GridHelper(20, 20, 0x303050, 0x202040);
+    const gridHelper = new THREE.GridHelper(25, 25, 0x303050, 0x202040);
     gridHelper.position.y = -0.15;
     scene.add(gridHelper);
 }
@@ -301,6 +329,15 @@ function onMouseMove(event) {
             const city = cityGroup.userData.city;
             
             if (hoveredCity !== cityGroup) {
+                // Reset previous
+                if (hoveredCity) {
+                    hoveredCity.children.forEach(child => {
+                        if (child.material && child.material.emissiveIntensity !== undefined) {
+                            child.material.emissiveIntensity = child.material.color.getHex() === 0xffffff ? 0.5 : 0.3;
+                        }
+                    });
+                }
+                
                 hoveredCity = cityGroup;
                 
                 // Update info panel
@@ -323,7 +360,7 @@ function onMouseMove(event) {
                 // Highlight effect
                 cityGroup.children.forEach(child => {
                     if (child.material && child.material.emissiveIntensity !== undefined) {
-                        child.material.emissiveIntensity = 0.5;
+                        child.material.emissiveIntensity = 0.8;
                     }
                 });
             }
@@ -332,31 +369,34 @@ function onMouseMove(event) {
             tooltip.style.left = event.clientX + 15 + 'px';
             tooltip.style.top = event.clientY + 15 + 'px';
             tooltip.classList.add('visible');
+            document.body.style.cursor = 'pointer';
         }
     } else {
         if (hoveredCity) {
             hoveredCity.children.forEach(child => {
                 if (child.material && child.material.emissiveIntensity !== undefined) {
-                    child.material.emissiveIntensity = 0.2;
+                    child.material.emissiveIntensity = child.material.color.getHex() === 0xffffff ? 0.5 : 0.3;
                 }
             });
             hoveredCity = null;
         }
         tooltip.classList.remove('visible');
+        document.body.style.cursor = 'default';
     }
 }
 
 function animate() {
     requestAnimationFrame(animate);
     
-    animationTime += 0.01;
+    animationTime += 0.016;
     
-    // Subtle bar animation
+    // Subtle floating animation for bars
     cityMeshes.forEach((group, i) => {
-        const offset = i * 0.2;
+        const offset = i * 0.3;
+        const floatAmount = Math.sin(animationTime * 2 + offset) * 0.01;
         group.children.forEach((child, j) => {
-            if (j < 2) { // Only animate bars
-                child.position.y += Math.sin(animationTime + offset) * 0.001;
+            if (j < 2) {
+                child.position.y = child.geometry.parameters.height / 2 + floatAmount;
             }
         });
     });
